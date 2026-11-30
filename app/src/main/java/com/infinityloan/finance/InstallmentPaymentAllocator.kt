@@ -45,6 +45,17 @@ object InstallmentPaymentAllocator {
             }
     }
 
+    /**
+     * Until contractual late-fee and charge balances are persisted on installments,
+     * non-zero paid fee counters cannot be reconciled safely. Fail closed rather
+     * than leaving a loan permanently partial or reversing an unrelated fee.
+     */
+    fun requireReconciledFeeCounters(paidLateFeeMinor: Long, paidChargesMinor: Long) {
+        require(paidLateFeeMinor == 0L && paidChargesMinor == 0L) {
+            "La cuota contiene pagos de mora o cargos sin saldo contractual conciliable."
+        }
+    }
+
     fun allocate(paymentMinor: Long, installments: List<DueInstallment>): Result {
         require(paymentMinor > 0L) { "El pago debe ser mayor que cero." }
         require(installments.map { it.number }.distinct().size == installments.size) {

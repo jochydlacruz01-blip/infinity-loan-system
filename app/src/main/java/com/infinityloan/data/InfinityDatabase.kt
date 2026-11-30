@@ -940,7 +940,9 @@ interface PaymentDao {
                 require(row.totalMinor == Math.addExact(row.principalMinor, row.interestMinor))
                 require(row.paidPrincipalMinor in 0L..row.principalMinor)
                 require(row.paidInterestMinor in 0L..row.interestMinor)
-                require(row.paidLateFeeMinor >= 0L && row.paidChargesMinor >= 0L)
+                InstallmentPaymentAllocator.requireReconciledFeeCounters(
+                    row.paidLateFeeMinor, row.paidChargesMinor
+                )
                 require(row.remainingPrincipalMinor == row.principalMinor - row.paidPrincipalMinor)
                 Math.addExact(total, row.principalMinor)
             }
@@ -967,8 +969,7 @@ interface PaymentDao {
                 // reaches its contractual due date. Status alone is not authoritative.
                 LocalDate.parse(row.dueDate) <= today &&
                     (row.paidInterestMinor < row.interestMinor ||
-                        row.paidPrincipalMinor < row.principalMinor ||
-                        row.paidLateFeeMinor > 0L || row.paidChargesMinor > 0L)
+                        row.paidPrincipalMinor < row.principalMinor)
             }
         } catch (_: Exception) {
             return PaymentPostResult.INVALID_SCHEDULE
@@ -1296,6 +1297,11 @@ abstract class InfinityDatabase : RoomDatabase() {
         }
 
         val rows = installments().findForLoan(loan.id).associateBy { it.number }
+        if (rows.values.any { row ->
+                row.paidLateFeeMinor != 0L || row.paidChargesMinor != 0L
+            }) {
+            return@withTransaction PaymentReversalResult.INVALID_ALLOCATION
+        }
         var principalToRestore = 0L
         var allocatedTotal = 0L
         try {

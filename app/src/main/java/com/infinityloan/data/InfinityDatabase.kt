@@ -1121,7 +1121,7 @@ interface PaymentDao {
         if (allocationRows.isNotEmpty()) insertAllocations(allocationRows)
 
         updatedRows.forEach { row ->
-            updateContractualLateFee(loan.id, row.number, row.contractualLateFeeMinor)
+            installments().updateContractualLateFee(loan.id, row.number, row.contractualLateFeeMinor)
             updateInstallmentPaid(
                 loan.id, row.number, row.paidLateFeeMinor, row.paidChargesMinor,
                 row.paidInterestMinor, row.paidPrincipalMinor, row.status

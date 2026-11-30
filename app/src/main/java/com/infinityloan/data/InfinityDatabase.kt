@@ -23,6 +23,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import com.infinityloan.finance.InstallmentPaymentAllocator
 import com.infinityloan.finance.LoanScheduleGenerator
+import com.infinityloan.finance.LateFeeCalculator
+import com.infinityloan.finance.LateFeePolicy
 import com.infinityloan.security.AccessPolicy
 import com.infinityloan.security.AccessProfile
 import com.infinityloan.security.Permission
@@ -224,7 +226,12 @@ data class LoanEntity(
     val status: String = "ACTIVE",
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "'MONTHLY'") val frequency: String = "MONTHLY",
-    @ColumnInfo(defaultValue = "'1970-01-01'") val firstDueDate: String = "1970-01-01"
+    @ColumnInfo(defaultValue = "'1970-01-01'") val firstDueDate: String = "1970-01-01",
+    @ColumnInfo(defaultValue = "0") val lateFeeEnabled: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val lateFeeGraceDays: Int = 0,
+    @ColumnInfo(defaultValue = "'0'") val lateFeeDailyRate: String = "0",
+    @ColumnInfo(defaultValue = "0") val lateFeeFixedMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "NULL") val lateFeeMaximumMinor: Long? = null
 )
 
 
@@ -251,7 +258,9 @@ data class LoanInstallmentEntity(
     @ColumnInfo(defaultValue = "0") val paidLateFeeMinor: Long = 0L,
     @ColumnInfo(defaultValue = "0") val paidChargesMinor: Long = 0L,
     @ColumnInfo(defaultValue = "0") val paidInterestMinor: Long = 0L,
-    @ColumnInfo(defaultValue = "0") val paidPrincipalMinor: Long = 0L
+    @ColumnInfo(defaultValue = "0") val paidPrincipalMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val contractualLateFeeMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val contractualChargesMinor: Long = 0L
 )
 
 @Entity(
@@ -741,6 +750,9 @@ interface LoanInstallmentDao {
 
     @Query("UPDATE loan_installments SET status = :status WHERE loanId = :loanId AND number = :number")
     suspend fun updateStatus(loanId: String, number: Int, status: String)
+
+    @Query("UPDATE loan_installments SET contractualLateFeeMinor = :amount WHERE loanId = :loanId AND number = :number")
+    suspend fun updateContractualLateFee(loanId: String, number: Int, amount: Long)
 }
 
 @Dao
@@ -940,9 +952,9 @@ interface PaymentDao {
                 require(row.totalMinor == Math.addExact(row.principalMinor, row.interestMinor))
                 require(row.paidPrincipalMinor in 0L..row.principalMinor)
                 require(row.paidInterestMinor in 0L..row.interestMinor)
-                InstallmentPaymentAllocator.requireReconciledFeeCounters(
-                    row.paidLateFeeMinor, row.paidChargesMinor
-                )
+                require(row.contractualLateFeeMinor >= 0L && row.contractualChargesMinor >= 0L)
+                require(row.paidLateFeeMinor in 0L..row.contractualLateFeeMinor)
+                require(row.paidChargesMinor in 0L..row.contractualChargesMinor)
                 require(row.remainingPrincipalMinor == row.principalMinor - row.paidPrincipalMinor)
                 Math.addExact(total, row.principalMinor)
             }
@@ -968,7 +980,9 @@ interface PaymentDao {
                 // Advance payments must remain client credit until the installment
                 // reaches its contractual due date. Status alone is not authoritative.
                 LocalDate.parse(row.dueDate) <= today &&
-                    (row.paidInterestMinor < row.interestMinor ||
+                    (row.paidLateFeeMinor < row.contractualLateFeeMinor ||
+                        row.paidChargesMinor < row.contractualChargesMinor ||
+                        row.paidInterestMinor < row.interestMinor ||
                         row.paidPrincipalMinor < row.principalMinor)
             }
         } catch (_: Exception) {
@@ -982,13 +996,38 @@ interface PaymentDao {
             return contractual - paid
         }
 
+        val accruedLateFees = try {
+            dueRows.associate { row ->
+                val remainingInstallment = Math.addExact(
+                    outstanding(row.interestMinor, row.paidInterestMinor),
+                    outstanding(row.principalMinor, row.paidPrincipalMinor)
+                )
+                val calculated = LateFeeCalculator.calculate(
+                    LateFeePolicy(
+                        enabled = loan.lateFeeEnabled,
+                        graceDays = loan.lateFeeGraceDays,
+                        dailyRate = BigDecimal(loan.lateFeeDailyRate),
+                        fixedFeeMinor = loan.lateFeeFixedMinor,
+                        maximumFeeMinor = loan.lateFeeMaximumMinor
+                    ),
+                    LocalDate.parse(row.dueDate),
+                    today,
+                    remainingInstallment
+                ).feeMinor
+                row.number to maxOf(row.contractualLateFeeMinor, calculated)
+            }
+        } catch (_: Exception) {
+            return PaymentPostResult.INVALID_SCHEDULE
+        }
+
         val due = try {
             dueRows.map { row ->
+                val accruedLateFee = accruedLateFees.getValue(row.number)
                 InstallmentPaymentAllocator.DueInstallment(
                     number = row.number,
                     dueDate = LocalDate.parse(row.dueDate),
-                    lateFeeDueMinor = 0L,
-                    chargesDueMinor = 0L,
+                    lateFeeDueMinor = outstanding(accruedLateFee, row.paidLateFeeMinor),
+                    chargesDueMinor = outstanding(row.contractualChargesMinor, row.paidChargesMinor),
                     interestDueMinor = outstanding(row.interestMinor, row.paidInterestMinor),
                     principalDueMinor = outstanding(row.principalMinor, row.paidPrincipalMinor)
                 )
@@ -1034,9 +1073,9 @@ interface PaymentDao {
                 val charges = Math.addExact(row.paidChargesMinor, applied?.chargesPaidMinor ?: 0L)
                 val interest = Math.addExact(row.paidInterestMinor, applied?.interestPaidMinor ?: 0L)
                 val principal = Math.addExact(row.paidPrincipalMinor, applied?.principalPaidMinor ?: 0L)
-                // Until contractual late-fee/charge fields exist, those buckets
-                // must remain zero; never mark a row paid based on a prior paid amount.
-                val isPaid = late == 0L && charges == 0L &&
+                val contractualLateFee = accruedLateFees[row.number] ?: row.contractualLateFeeMinor
+                val isPaid = late == contractualLateFee &&
+                    charges == row.contractualChargesMinor &&
                     interest == row.interestMinor && principal == row.principalMinor
                 val status = when {
                     isPaid -> "PAID"
@@ -1044,6 +1083,7 @@ interface PaymentDao {
                     else -> "PENDING"
                 }
                 row.copy(
+                    contractualLateFeeMinor = contractualLateFee,
                     paidLateFeeMinor = late,
                     paidChargesMinor = charges,
                     paidInterestMinor = interest,
@@ -1059,8 +1099,8 @@ interface PaymentDao {
 
         val allPaidAfter = allInstallments.all { original ->
             val updated = updatedRows.firstOrNull { it.number == original.number } ?: original
-            updated.paidLateFeeMinor == 0L &&
-                updated.paidChargesMinor == 0L &&
+            updated.paidLateFeeMinor == updated.contractualLateFeeMinor &&
+                updated.paidChargesMinor == updated.contractualChargesMinor &&
                 updated.paidInterestMinor == updated.interestMinor &&
                 updated.paidPrincipalMinor == updated.principalMinor
         }
@@ -1081,6 +1121,7 @@ interface PaymentDao {
         if (allocationRows.isNotEmpty()) insertAllocations(allocationRows)
 
         updatedRows.forEach { row ->
+            updateContractualLateFee(loan.id, row.number, row.contractualLateFeeMinor)
             updateInstallmentPaid(
                 loan.id, row.number, row.paidLateFeeMinor, row.paidChargesMinor,
                 row.paidInterestMinor, row.paidPrincipalMinor, row.status
@@ -1149,7 +1190,7 @@ enum class CreditPaymentResult {
         PromisePaymentLinkEntity::class,
         CollectionVisitEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 
@@ -1297,11 +1338,6 @@ abstract class InfinityDatabase : RoomDatabase() {
         }
 
         val rows = installments().findForLoan(loan.id).associateBy { it.number }
-        if (rows.values.any { row ->
-                row.paidLateFeeMinor != 0L || row.paidChargesMinor != 0L
-            }) {
-            return@withTransaction PaymentReversalResult.INVALID_ALLOCATION
-        }
         var principalToRestore = 0L
         var allocatedTotal = 0L
         try {
@@ -1313,7 +1349,9 @@ abstract class InfinityDatabase : RoomDatabase() {
                 }
                 val row = rows[allocation.installmentNumber]
                     ?: return@withTransaction PaymentReversalResult.INVALID_ALLOCATION
-                if (row.paidLateFeeMinor < allocation.lateFeePaidMinor ||
+                if (row.paidLateFeeMinor !in 0L..row.contractualLateFeeMinor ||
+                    row.paidChargesMinor !in 0L..row.contractualChargesMinor ||
+                    row.paidLateFeeMinor < allocation.lateFeePaidMinor ||
                     row.paidChargesMinor < allocation.chargesPaidMinor ||
                     row.paidInterestMinor < allocation.interestPaidMinor ||
                     row.paidPrincipalMinor < allocation.principalPaidMinor) {
@@ -1348,7 +1386,8 @@ abstract class InfinityDatabase : RoomDatabase() {
             val interest = row.paidInterestMinor - allocation.interestPaidMinor
             val principal = row.paidPrincipalMinor - allocation.principalPaidMinor
             val status = when {
-                late == 0L && charges == 0L && interest == row.interestMinor && principal == row.principalMinor -> "PAID"
+                late == row.contractualLateFeeMinor && charges == row.contractualChargesMinor &&
+                    interest == row.interestMinor && principal == row.principalMinor -> "PAID"
                 late > 0L || charges > 0L || interest > 0L || principal > 0L -> "PARTIAL"
                 else -> "PENDING"
             }
@@ -1887,7 +1926,7 @@ internal val MIGRATION_8_9 = object : Migration(8, 9) {
                     InfinityDatabase::class.java,
                     "infinity_loan_system.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         installAuditImmutabilityTriggers(db)
@@ -1987,5 +2026,28 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
         database.execSQL("CREATE INDEX IF NOT EXISTS index_promise_payment_links_promiseId ON promise_payment_links(promiseId)")
         database.execSQL("CREATE INDEX IF NOT EXISTS index_promise_payment_links_operationId ON promise_payment_links(operationId)")
         database.execSQL("CREATE INDEX IF NOT EXISTS index_promise_payment_links_linkedByStaffId ON promise_payment_links(linkedByStaffId)")
+    }
+}
+
+
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE loans ADD COLUMN lateFeeEnabled INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("ALTER TABLE loans ADD COLUMN lateFeeGraceDays INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("ALTER TABLE loans ADD COLUMN lateFeeDailyRate TEXT NOT NULL DEFAULT '0'")
+        database.execSQL("ALTER TABLE loans ADD COLUMN lateFeeFixedMinor INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("ALTER TABLE loans ADD COLUMN lateFeeMaximumMinor INTEGER DEFAULT NULL")
+
+        database.execSQL("ALTER TABLE loan_installments ADD COLUMN contractualLateFeeMinor INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("ALTER TABLE loan_installments ADD COLUMN contractualChargesMinor INTEGER NOT NULL DEFAULT 0")
+
+        // Legacy rows only stored amounts already paid, not the original fee contract.
+        // Seed the contractual floor from those historical counters so no existing
+        // paid amount is discarded and no unknown unpaid liability is fabricated.
+        database.execSQL("""
+            UPDATE loan_installments
+            SET contractualLateFeeMinor = paidLateFeeMinor,
+                contractualChargesMinor = paidChargesMinor
+        """.trimIndent())
     }
 }

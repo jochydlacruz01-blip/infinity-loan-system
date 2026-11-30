@@ -1105,3 +1105,60 @@ class CashPaymentIntegrationTest {
     }
 
 }
+
+
+    @Test
+    fun contractualLateFeeAndChargesAreAllocatedAndReversedWithoutChangingPrincipal() = runBlocking {
+        val client = ClientEntity(
+            fullName = "Cliente mora contractual",
+            documentNumber = "LATE-FEE-INTEGRATION-001",
+            phone = "0000000000",
+            address = "Prueba"
+        )
+        database.clients().insert(client)
+        val dueDate = LocalDate.now().minusDays(2)
+        val loan = LoanEntity(
+            id = "LATE-FEE-LOAN-001",
+            clientId = client.id,
+            principalMinor = 10000L,
+            balanceMinor = 10000L,
+            currency = "DOP",
+            periodicRate = "0.00",
+            periods = 1,
+            method = "FRANCES",
+            firstDueDate = dueDate.toString(),
+            lateFeeEnabled = true,
+            lateFeeGraceDays = 0,
+            lateFeeDailyRate = "0.01",
+            lateFeeFixedMinor = 50L
+        )
+        database.loans().insert(loan)
+        database.installments().insertAll(listOf(
+            LoanInstallmentEntity(
+                loanId = loan.id, number = 1, dueDate = dueDate.toString(),
+                principalMinor = 10000L, interestMinor = 0L, totalMinor = 10000L,
+                remainingPrincipalMinor = 10000L, contractualChargesMinor = 100L
+            )
+        ))
+        val payment = PaymentEntity("LATE-FEE-PAYMENT-001", loan.id, 350L, "Pago mora y cargos", 10L)
+        assertEquals(PaymentPostResult.POSTED, database.payments().postPayment(payment))
+        val paid = database.installments().findForLoan(loan.id).single()
+        assertEquals(250L, paid.contractualLateFeeMinor)
+        assertEquals(250L, paid.paidLateFeeMinor)
+        assertEquals(100L, paid.paidChargesMinor)
+        assertEquals(0L, paid.paidPrincipalMinor)
+        assertEquals(10000L, database.loans().findById(loan.id)?.balanceMinor)
+        val allocation = database.paymentAllocations().findForPayment(payment.operationId).single()
+        assertEquals(250L, allocation.lateFeePaidMinor)
+        assertEquals(100L, allocation.chargesPaidMinor)
+
+        assertEquals(
+            PaymentReversalResult.REVERSED,
+            database.reversePayment(payment.operationId, "ADMIN-001", "admin0", "Reverso de prueba contractual", 20L)
+        )
+        val restored = database.installments().findForLoan(loan.id).single()
+        assertEquals(250L, restored.contractualLateFeeMinor)
+        assertEquals(0L, restored.paidLateFeeMinor)
+        assertEquals(0L, restored.paidChargesMinor)
+        assertEquals(10000L, database.loans().findById(loan.id)?.balanceMinor)
+    }

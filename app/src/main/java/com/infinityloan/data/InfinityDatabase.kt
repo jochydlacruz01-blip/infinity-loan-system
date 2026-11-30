@@ -915,6 +915,9 @@ interface PaymentDao {
         interest: Long, principal: Long, status: String
     )
 
+    @Query("UPDATE loan_installments SET contractualLateFeeMinor = :amount WHERE loanId = :loanId AND number = :number")
+    suspend fun updateContractualLateFee(loanId: String, number: Int, amount: Long)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAllocations(rows: List<PaymentAllocationEntity>)
 
@@ -1121,7 +1124,7 @@ interface PaymentDao {
         if (allocationRows.isNotEmpty()) insertAllocations(allocationRows)
 
         updatedRows.forEach { row ->
-            installments().updateContractualLateFee(loan.id, row.number, row.contractualLateFeeMinor)
+            updateContractualLateFee(loan.id, row.number, row.contractualLateFeeMinor)
             updateInstallmentPaid(
                 loan.id, row.number, row.paidLateFeeMinor, row.paidChargesMinor,
                 row.paidInterestMinor, row.paidPrincipalMinor, row.status

@@ -56,6 +56,8 @@ jobs:
       # Gradle creates test APKs only inside the runner; no APK/AAB artifacts are published.
       - name: Run Room instrumentation tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis

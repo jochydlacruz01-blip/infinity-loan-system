@@ -2700,14 +2700,19 @@ private fun PaymentForm(
     loans: List<LoanEntity>, clients: List<ClientEntity>, onDismiss: () -> Unit,
     onSave: (String, String, String, String) -> Unit
 ) {
-    var selected by remember(loans) { mutableStateOf(loans.firstOrNull()?.id.orEmpty()) }
+    // Only active loans with outstanding principal can receive a new cash payment.
+    // This avoids offering closed/paid loans in the payment picker.
+    val payableLoans = remember(loans) {
+        loans.filter { it.status == "ACTIVE" && it.balanceMinor > 0L }
+    }
+    var selected by remember(payableLoans) { mutableStateOf(payableLoans.firstOrNull()?.id.orEmpty()) }
     var search by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var reference by remember { mutableStateOf("") }
     val operationId = remember { UUID.randomUUID().toString() }
     val clientById = remember(clients) { clients.associateBy { it.id } }
     val normalizedSearch = search.trim()
-    val matchingLoans = loans.filter { loan ->
+    val matchingLoans = payableLoans.filter { loan ->
         val client = clientById[loan.clientId]
         client?.fullName.orEmpty().contains(normalizedSearch, ignoreCase = true) ||
             client?.documentNumber.orEmpty().contains(normalizedSearch, ignoreCase = true) ||
@@ -2722,7 +2727,13 @@ private fun PaymentForm(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(search, { search = it }, label = { Text("Buscar cliente o préstamo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 LazyColumn(modifier = Modifier.heightIn(max = 250.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (matchingLoans.isEmpty()) item { Text("No hay préstamos coincidentes.", color = Navy) }
+                    if (matchingLoans.isEmpty()) item {
+                        Text(
+                            if (payableLoans.isEmpty()) "No hay préstamos activos con capital pendiente para recibir pagos."
+                            else "No hay préstamos coincidentes.",
+                            color = Navy
+                        )
+                    }
                     items(matchingLoans, key = { it.id }) { loan ->
                         val name = clientById[loan.clientId]?.fullName ?: "Cliente no disponible"
                         Surface(modifier = Modifier.fillMaxWidth().clickable { selected = loan.id }, color = if(selected==loan.id) Color(0xFFE8D8AD) else Color(0xFFE9EDF2), shape = RoundedCornerShape(10.dp)) {

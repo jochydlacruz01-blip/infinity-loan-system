@@ -49,5 +49,16 @@ jobs:
           gradle-version: "8.11.1"
 
       # Source-only validation: intentionally do not assemble APK or AAB files.
-      - name: Run lint and unit tests only
+      - name: Run lint and unit tests
         run: gradle lintDebug testDebugUnitTest
+
+      # Runs real Room/database instrumentation tests on an Android emulator.
+      # Gradle creates test APKs only inside the runner; no APK/AAB artifacts are published.
+      - name: Run Room instrumentation tests on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: gradle connectedDebugAndroidTest

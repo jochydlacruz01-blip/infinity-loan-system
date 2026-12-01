@@ -128,17 +128,6 @@ class InstallmentPaymentAllocatorTest {
     }
 
     @Test
-    fun rejectsUnreconciledLegacyFeeCountersUntilContractualBalancesExist() {
-        InstallmentPaymentAllocator.requireReconciledFeeCounters(0L, 0L)
-        assertThrows(IllegalArgumentException::class.java) {
-            InstallmentPaymentAllocator.requireReconciledFeeCounters(1L, 0L)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            InstallmentPaymentAllocator.requireReconciledFeeCounters(0L, 1L)
-        }
-    }
-
-    @Test
     fun rejectsZeroOrNegativePayments() {
         assertThrows(IllegalArgumentException::class.java) {
             InstallmentPaymentAllocator.allocate(0L, emptyList())

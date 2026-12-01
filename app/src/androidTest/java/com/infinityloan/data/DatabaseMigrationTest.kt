@@ -95,8 +95,6 @@ class DatabaseMigrationTest {
             helper.close()
         }
     }
-}
-
 
     @Test
     fun migrationFifteenToSixteenPreservesPaidFeeHistoryAndAddsContractBalances() {
@@ -132,7 +130,7 @@ class DatabaseMigrationTest {
         )
         try {
             val db = helper.writableDatabase
-            InfinityDatabase.MIGRATION_15_16.migrate(db)
+            MIGRATION_15_16.migrate(db)
             db.query("""
                 SELECT paidLateFeeMinor, paidChargesMinor, contractualLateFeeMinor,
                        contractualChargesMinor, paidPrincipalMinor
@@ -157,3 +155,4 @@ class DatabaseMigrationTest {
             helper.close()
         }
     }
+}

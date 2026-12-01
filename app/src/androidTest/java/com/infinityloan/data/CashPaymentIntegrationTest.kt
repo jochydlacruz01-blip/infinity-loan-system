@@ -1100,11 +1100,9 @@ class CashPaymentIntegrationTest {
         val links = database.promisePaymentLinks().findForPromise(promise.promiseId)
         assertEquals(1, links.size)
         assertEquals(1000L, links.single().amountMinor)
-        assertEquals(PromiseToPayStatus.KEPT.name, database.promisesToPay().findById(promise.promiseId)?.status)
+        assertEquals("KEPT", database.promisesToPay().findById(promise.promiseId)?.status)
         assertEquals(1000L, database.promisePaymentLinks().sumForPayment(payment.operationId))
     }
-
-}
 
 
     @Test
@@ -1162,3 +1160,4 @@ class CashPaymentIntegrationTest {
         assertEquals(0L, restored.paidChargesMinor)
         assertEquals(10000L, database.loans().findById(loan.id)?.balanceMinor)
     }
+}

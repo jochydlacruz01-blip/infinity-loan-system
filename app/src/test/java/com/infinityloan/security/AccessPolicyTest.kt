@@ -16,6 +16,14 @@ class AccessPolicyTest {
     }
 
     @Test
+    fun contractualLoanTermsAreAdministratorOnlyByDefault() {
+        assertTrue(AccessPolicy.allows(AccessProfile(StaffRole.ADMINISTRATOR), Permission.LOAN_CONTRACT_TERMS_MANAGE))
+        assertFalse(AccessPolicy.allows(AccessProfile(StaffRole.SUPERVISOR), Permission.LOAN_CONTRACT_TERMS_MANAGE))
+        assertFalse(AccessPolicy.allows(AccessProfile(StaffRole.CASHIER), Permission.LOAN_CONTRACT_TERMS_MANAGE))
+        assertFalse(AccessPolicy.allows(AccessProfile(StaffRole.COLLECTOR), Permission.LOAN_CONTRACT_TERMS_MANAGE))
+    }
+
+    @Test
     fun auditHistoryIsAvailableByDefaultOnlyToAdministratorAndSupervisor() {
         assertTrue(AccessPolicy.allows(AccessProfile(StaffRole.ADMINISTRATOR), Permission.AUDIT_LOG_VIEW))
         assertTrue(AccessPolicy.allows(AccessProfile(StaffRole.SUPERVISOR), Permission.AUDIT_LOG_VIEW))

@@ -737,13 +737,26 @@ private fun AuthenticatedInfinityApp(
     if (showLoanForm) LoanForm(
         clients = clients,
         onDismiss = { showLoanForm = false },
-        onSave = { clientId, amount, rate, periods, currency, method, frequency, firstDueDateText ->
+        onSave = { clientId, amount, rate, periods, currency, method, frequency, firstDueDateText, lateFeeEnabled, graceDaysText, dailyLateRateText, fixedLateFeeText, maximumLateFeeText, chargesPerInstallmentText ->
             scope.launch {
                 try {
                     require(withContext(Dispatchers.IO) {
                         authenticationService.hasPermission(session, Permission.LOAN_CREATE)
                     }) { "La sesión caducó o no tienes permiso para crear préstamos." }
-                    val principal = BigDecimal(amount).setScale(2, RoundingMode.HALF_UP)
+                    val graceDays = graceDaysText.toInt()
+                    val dailyRatePercent = BigDecimal(dailyLateRateText)
+                    val dailyRateDecimal = dailyRatePercent.divide(BigDecimal("100"))
+                    fun toMinorUnits(value: String): Long =
+                        BigDecimal(value).setScale(2, RoundingMode.UNNECESSARY).movePointRight(2).longValueExact()
+                    val fixedFeeMinor = toMinorUnits(fixedLateFeeText)
+                    val maxFeeMinor = maximumLateFeeText.takeIf { it.isNotBlank() }?.let(::toMinorUnits)
+                    val chargeMinor = toMinorUnits(chargesPerInstallmentText)
+                    val customTerms = lateFeeEnabled || graceDays != 0 || dailyRatePercent.signum() != 0 ||
+                        fixedFeeMinor != 0L || maxFeeMinor != null || chargeMinor != 0L
+                    if (customTerms) require(withContext(Dispatchers.IO) {
+                        authenticationService.hasPermission(session, Permission.LOAN_CONTRACT_TERMS_MANAGE)
+                    }) { "No tienes permiso para definir condiciones contractuales." }
+                    val principal = BigDecimal(amount).setScale(2, RoundingMode.UNNECESSARY)
                     val minor = principal.movePointRight(2).longValueExact()
                     val rateValue = BigDecimal(rate).divide(BigDecimal("100"))
                     val firstDueDate = LocalDate.parse(firstDueDateText)
@@ -759,7 +772,10 @@ private fun AuthenticatedInfinityApp(
                         clientId = clientId, principalMinor = minor, balanceMinor = minor,
                         currency = currency, periodicRate = rateValue.toPlainString(),
                         periods = periods, method = method,
-                        frequency = frequency, firstDueDate = firstDueDate.toString()
+                        frequency = frequency, firstDueDate = firstDueDate.toString(),
+                        lateFeeEnabled = lateFeeEnabled, lateFeeGraceDays = graceDays,
+                        lateFeeDailyRate = dailyRateDecimal.toPlainString(),
+                        lateFeeFixedMinor = fixedFeeMinor, lateFeeMaximumMinor = maxFeeMinor
                     )
                     val rows = schedule.map { item ->
                         LoanInstallmentEntity(
@@ -769,7 +785,8 @@ private fun AuthenticatedInfinityApp(
                             principalMinor = item.principal.movePointRight(2).longValueExact(),
                             interestMinor = item.interest.movePointRight(2).longValueExact(),
                             totalMinor = item.total.movePointRight(2).longValueExact(),
-                            remainingPrincipalMinor = item.principal.movePointRight(2).longValueExact()
+                            remainingPrincipalMinor = item.principal.movePointRight(2).longValueExact(),
+                            contractualChargesMinor = chargeMinor
                         )
                     }
                     require(rows.fold(0L) { total, row -> Math.addExact(total, row.principalMinor) } == minor) {
@@ -2181,7 +2198,7 @@ var address by remember(initialClient) { mutableStateOf(initialClient?.address.o
 @Composable
 private fun LoanForm(
     clients: List<ClientEntity>, onDismiss: () -> Unit,
-    onSave: (String, String, String, Int, String, String, String, String, Boolean, String, String, String, String) -> Unit
+    onSave: (String, String, String, Int, String, String, String, String, Boolean, String, String, String, String, String) -> Unit
 ) {
     var selected by remember(clients) { mutableStateOf(clients.firstOrNull()?.id.orEmpty()) }
     var amount by remember { mutableStateOf("") }
@@ -2190,7 +2207,13 @@ private fun LoanForm(
     var currency by remember { mutableStateOf("DOP") }
     var method by remember { mutableStateOf("FRANCES") }
     var frequency by remember { mutableStateOf("MONTHLY") }
-    var firstDueDate by remember { mutableStateOf(LocalDate.now().plusDays(30).toString()) }\n    var lateFeeEnabled by remember { mutableStateOf(false) }\n    var graceDays by remember { mutableStateOf("0") }\n    var dailyLateRate by remember { mutableStateOf("0") }\n    var fixedLateFee by remember { mutableStateOf("0") }\n    var maximumLateFee by remember { mutableStateOf("") }\n    var chargesPerInstallment by remember { mutableStateOf("0") }
+    var firstDueDate by remember { mutableStateOf(LocalDate.now().plusDays(30).toString()) }
+    var lateFeeEnabled by remember { mutableStateOf(false) }
+    var graceDays by remember { mutableStateOf("0") }
+    var dailyLateRate by remember { mutableStateOf("0") }
+    var fixedLateFee by remember { mutableStateOf("0") }
+    var maximumLateFee by remember { mutableStateOf("") }
+    var chargesPerInstallment by remember { mutableStateOf("0") }
     val validDate = remember(firstDueDate) {
         runCatching { LocalDate.parse(firstDueDate) }.isSuccess
     }
@@ -2224,7 +2247,16 @@ private fun LoanForm(
                 singleLine = true,
                 isError = !validDate
             )
-            Text("Condiciones contractuales", color = Gold, fontWeight = FontWeight.Bold)\n            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(lateFeeEnabled, { lateFeeEnabled = it }); Text("Aplicar mora", color = Color.White) }\n            OutlinedTextField(graceDays, { graceDays = it }, label = { Text("Días de gracia") }, singleLine = true)\n            OutlinedTextField(dailyLateRate, { dailyLateRate = it }, label = { Text("Mora diaria (%)") }, singleLine = true)\n            OutlinedTextField(fixedLateFee, { fixedLateFee = it }, label = { Text("Mora fija por cuota") }, singleLine = true)\n            OutlinedTextField(maximumLateFee, { maximumLateFee = it }, label = { Text("Máximo de mora (opcional)") }, singleLine = true)\n            OutlinedTextField(chargesPerInstallment, { chargesPerInstallment = it }, label = { Text("Cargos por cuota") }, singleLine = true)\n            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
+            Text("Condiciones contractuales", color = Gold, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = lateFeeEnabled, onCheckedChange = { lateFeeEnabled = it })
+                Text("Aplicar mora", color = Color.White)
+            }
+            OutlinedTextField(graceDays, { graceDays = it }, label = { Text("Días de gracia") }, singleLine = true)
+            OutlinedTextField(dailyLateRate, { dailyLateRate = it }, label = { Text("Mora diaria (%)") }, singleLine = true)
+            OutlinedTextField(fixedLateFee, { fixedLateFee = it }, label = { Text("Mora fija por cuota") }, singleLine = true)
+            OutlinedTextField(maximumLateFee, { maximumLateFee = it }, label = { Text("Máximo de mora (opcional)") }, singleLine = true)
+            OutlinedTextField(chargesPerInstallment, { chargesPerInstallment = it }, label = { Text("Cargos por cuota") }, singleLine = true)\n            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
             Row { listOf("FRANCES", "ITALIANO", "AMERICANO").forEach { TextButton(onClick = { method = it }) { Text(if (method == it) "[$it]" else it) } } }
         } },
         confirmButton = {
@@ -2233,7 +2265,7 @@ private fun LoanForm(
                     amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true &&
                     rate.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
                     periods.toIntOrNull()?.let { it in 1..600 } == true && validDate && graceDays.toIntOrNull()?.let { it >= 0 } == true && dailyLateRate.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO && it <= BigDecimal("100") } == true && fixedLateFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true && (maximumLateFee.isBlank() || maximumLateFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true) && chargesPerInstallment.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true,
-                onClick = { onSave(selected, amount, rate, periods.toInt(), currency, method, frequency, firstDueDate, lateFeeEnabled, graceDays, dailyLateRate, fixedLateFee, maximumLateFee + "|" + chargesPerInstallment) }
+                onClick = { onSave(selected, amount, rate, periods.toInt(), currency, method, frequency, firstDueDate, lateFeeEnabled, graceDays, dailyLateRate, fixedLateFee, maximumLateFee, chargesPerInstallment) }
             ) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } })

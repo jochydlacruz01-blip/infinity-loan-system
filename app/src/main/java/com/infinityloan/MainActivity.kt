@@ -2256,7 +2256,8 @@ private fun LoanForm(
             OutlinedTextField(dailyLateRate, { dailyLateRate = it }, label = { Text("Mora diaria (%)") }, singleLine = true)
             OutlinedTextField(fixedLateFee, { fixedLateFee = it }, label = { Text("Mora fija por cuota") }, singleLine = true)
             OutlinedTextField(maximumLateFee, { maximumLateFee = it }, label = { Text("Máximo de mora (opcional)") }, singleLine = true)
-            OutlinedTextField(chargesPerInstallment, { chargesPerInstallment = it }, label = { Text("Cargos por cuota") }, singleLine = true)\n            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
+            OutlinedTextField(chargesPerInstallment, { chargesPerInstallment = it }, label = { Text("Cargos por cuota") }, singleLine = true)
+            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
             Row { listOf("FRANCES", "ITALIANO", "AMERICANO").forEach { TextButton(onClick = { method = it }) { Text(if (method == it) "[$it]" else it) } } }
         } },
         confirmButton = {

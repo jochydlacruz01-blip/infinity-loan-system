@@ -1160,4 +1160,58 @@ class CashPaymentIntegrationTest {
         assertEquals(0L, restored.paidChargesMinor)
         assertEquals(10000L, database.loans().findById(loan.id)?.balanceMinor)
     }
+    @Test
+    fun invalidPersistedDailyLateRateRejectsPaymentWithoutMutatingLedgers() = runBlocking {
+        val client = ClientEntity(
+            fullName = "Cliente tasa contractual inválida",
+            documentNumber = "LATE-FEE-INVALID-RATE-001",
+            phone = "0000000000",
+            address = "Prueba"
+        )
+        database.clients().insert(client)
+        val dueDate = LocalDate.now().minusDays(1)
+        val loan = LoanEntity(
+            id = "LATE-FEE-INVALID-RATE-LOAN",
+            clientId = client.id,
+            principalMinor = 10000L,
+            balanceMinor = 10000L,
+            currency = "DOP",
+            periodicRate = "0.00",
+            periods = 1,
+            method = "FRANCES",
+            firstDueDate = dueDate.toString(),
+            lateFeeEnabled = true,
+            lateFeeDailyRate = "1.0001"
+        )
+        database.loans().insert(loan)
+        database.installments().insertAll(
+            listOf(
+                LoanInstallmentEntity(
+                    loanId = loan.id,
+                    number = 1,
+                    dueDate = dueDate.toString(),
+                    principalMinor = 10000L,
+                    interestMinor = 0L,
+                    totalMinor = 10000L,
+                    remainingPrincipalMinor = 10000L
+                )
+            )
+        )
+
+        val payment = PaymentEntity(
+            operationId = "LATE-FEE-INVALID-RATE-PAYMENT",
+            loanId = loan.id,
+            amountMinor = 500L,
+            reference = "No debe contabilizarse"
+        )
+        assertEquals(PaymentPostResult.INVALID_SCHEDULE, database.payments().postPayment(payment))
+        assertNull(database.payments().findByOperationId(payment.operationId))
+        assertEquals(10000L, database.loans().findById(loan.id)?.balanceMinor)
+        val installment = database.installments().findForLoan(loan.id).single()
+        assertEquals(0L, installment.contractualLateFeeMinor)
+        assertEquals(0L, installment.paidLateFeeMinor)
+        assertEquals(0L, installment.paidPrincipalMinor)
+        assertTrue(database.paymentAllocations().findForPayment(payment.operationId).isEmpty())
+    }
+
 }

@@ -18,7 +18,9 @@ data class LateFeePolicy(
 ) {
     init {
         require(graceDays >= 0)
-        require(dailyRate >= BigDecimal.ZERO)
+        // The UI accepts a maximum of 100% per day; enforce the same contract
+        // boundary here so malformed or manually modified persisted values fail closed.
+        require(dailyRate >= BigDecimal.ZERO && dailyRate <= BigDecimal.ONE)
         require(fixedFeeMinor >= 0L)
         require(maximumFeeMinor == null || maximumFeeMinor >= 0L)
     }

@@ -36,6 +36,9 @@ class LateFeeCalculatorTest {
             LateFeePolicy(true, dailyRate = BigDecimal("-0.01"))
         }
         assertThrows(IllegalArgumentException::class.java) {
+            LateFeePolicy(true, dailyRate = BigDecimal("1.0001"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             LateFeePolicy(true, fixedFeeMinor = -1)
         }
     }
@@ -49,7 +52,7 @@ class LateFeeCalculatorTest {
     @Test fun integerOverflowIsRejectedRatherThanWrapped() {
         assertThrows(ArithmeticException::class.java) {
             LateFeeCalculator.calculate(
-                LateFeePolicy(true, dailyRate = BigDecimal("100000000000000000000")),
+                LateFeePolicy(true, dailyRate = BigDecimal.ONE),
                 due, due.plusDays(100), Long.MAX_VALUE
             )
         }

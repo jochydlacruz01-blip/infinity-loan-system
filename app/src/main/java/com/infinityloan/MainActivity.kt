@@ -784,7 +784,7 @@ private fun AuthenticatedInfinityApp(
                             action = "LOAN_CREATED",
                             targetType = "LOAN",
                             targetId = loan.id,
-                            details = "currency=$currency;principalMinor=$minor;installments=" + rows.size
+                            details = "currency=$currency;principalMinor=$minor;installments=" + rows.size + ";lateFeeEnabled=$lateFeeEnabled;graceDays=$graceDaysText;dailyRate=${dailyRateDecimal.toPlainString()};fixedFeeMinor=$fixedFeeMinor;maxFeeMinor=$maxFeeMinor;chargeMinor=$chargeMinor"
                         ))
                     }
                     message = "Préstamo y ${rows.size} cuotas contractuales registrados correctamente."
@@ -2181,7 +2181,7 @@ var address by remember(initialClient) { mutableStateOf(initialClient?.address.o
 @Composable
 private fun LoanForm(
     clients: List<ClientEntity>, onDismiss: () -> Unit,
-    onSave: (String, String, String, Int, String, String, String, String) -> Unit
+    onSave: (String, String, String, Int, String, String, String, String, Boolean, String, String, String, String) -> Unit
 ) {
     var selected by remember(clients) { mutableStateOf(clients.firstOrNull()?.id.orEmpty()) }
     var amount by remember { mutableStateOf("") }
@@ -2190,12 +2190,12 @@ private fun LoanForm(
     var currency by remember { mutableStateOf("DOP") }
     var method by remember { mutableStateOf("FRANCES") }
     var frequency by remember { mutableStateOf("MONTHLY") }
-    var firstDueDate by remember { mutableStateOf(LocalDate.now().plusDays(30).toString()) }
+    var firstDueDate by remember { mutableStateOf(LocalDate.now().plusDays(30).toString()) }\n    var lateFeeEnabled by remember { mutableStateOf(false) }\n    var graceDays by remember { mutableStateOf("0") }\n    var dailyLateRate by remember { mutableStateOf("0") }\n    var fixedLateFee by remember { mutableStateOf("0") }\n    var maximumLateFee by remember { mutableStateOf("") }\n    var chargesPerInstallment by remember { mutableStateOf("0") }
     val validDate = remember(firstDueDate) {
         runCatching { LocalDate.parse(firstDueDate) }.isSuccess
     }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Nuevo préstamo") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        text = { Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (clients.isEmpty()) Text("Primero debes registrar un cliente.")
             else {
                 Text("Cliente", color = Gold)
@@ -2224,7 +2224,7 @@ private fun LoanForm(
                 singleLine = true,
                 isError = !validDate
             )
-            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
+            Text("Condiciones contractuales", color = Gold, fontWeight = FontWeight.Bold)\n            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(lateFeeEnabled, { lateFeeEnabled = it }); Text("Aplicar mora", color = Color.White) }\n            OutlinedTextField(graceDays, { graceDays = it }, label = { Text("Días de gracia") }, singleLine = true)\n            OutlinedTextField(dailyLateRate, { dailyLateRate = it }, label = { Text("Mora diaria (%)") }, singleLine = true)\n            OutlinedTextField(fixedLateFee, { fixedLateFee = it }, label = { Text("Mora fija por cuota") }, singleLine = true)\n            OutlinedTextField(maximumLateFee, { maximumLateFee = it }, label = { Text("Máximo de mora (opcional)") }, singleLine = true)\n            OutlinedTextField(chargesPerInstallment, { chargesPerInstallment = it }, label = { Text("Cargos por cuota") }, singleLine = true)\n            Row { listOf("DOP", "USD", "EUR").forEach { TextButton(onClick = { currency = it }) { Text(if (currency == it) "[$it]" else it) } } }
             Row { listOf("FRANCES", "ITALIANO", "AMERICANO").forEach { TextButton(onClick = { method = it }) { Text(if (method == it) "[$it]" else it) } } }
         } },
         confirmButton = {
@@ -2232,8 +2232,8 @@ private fun LoanForm(
                 enabled = clients.isNotEmpty() &&
                     amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true &&
                     rate.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
-                    periods.toIntOrNull()?.let { it in 1..600 } == true && validDate,
-                onClick = { onSave(selected, amount, rate, periods.toInt(), currency, method, frequency, firstDueDate) }
+                    periods.toIntOrNull()?.let { it in 1..600 } == true && validDate && graceDays.toIntOrNull()?.let { it >= 0 } == true && dailyLateRate.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO && it <= BigDecimal("100") } == true && fixedLateFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true && (maximumLateFee.isBlank() || maximumLateFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true) && chargesPerInstallment.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true,
+                onClick = { onSave(selected, amount, rate, periods.toInt(), currency, method, frequency, firstDueDate, lateFeeEnabled, graceDays, dailyLateRate, fixedLateFee, maximumLateFee + "|" + chargesPerInstallment) }
             ) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } })

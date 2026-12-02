@@ -91,6 +91,25 @@ class CashVarianceReviewService(
         val variance = requireNotNull(row.varianceMinor)
         require(variance != 0L) { "La sesión no presenta diferencias que requieran revisión." }
 
+        val persistedSession = database.cashSessions().findSession(sessionId)
+            ?: throw IllegalArgumentException("La sesión de caja ya no existe.")
+        val closedAt = requireNotNull(persistedSession.closedAt) {
+            "La sesión no tiene una fecha de cierre válida."
+        }
+        require(persistedSession.countedClosingMinor == counted) {
+            "El conteo físico cambió; vuelve a ejecutar la conciliación."
+        }
+        require(persistedSession.currency == row.currency) {
+            "La moneda de la sesión cambió; la revisión fue bloqueada."
+        }
+        val previousReviews = database.cashVarianceReviews().findForSession(sessionId)
+        val reviewedAt = clock()
+        require(reviewedAt >= closedAt) {
+            "La revisión no puede tener una fecha anterior al cierre de caja."
+        }
+        require(previousReviews.all { it.reviewedAt <= reviewedAt }) {
+            "La fecha de revisión no puede ser anterior a una revisión ya registrada."
+        }
         val review = CashVarianceReviewEntity(
             sessionId = sessionId,
             reviewerStaffId = actor.staffId,
@@ -100,7 +119,7 @@ class CashVarianceReviewService(
             expectedCashMinor = expected,
             countedCashMinor = counted,
             varianceMinor = variance,
-            reviewedAt = clock()
+            reviewedAt = reviewedAt
         )
         database.cashVarianceReviews().insert(review)
         database.auditLogs().insert(

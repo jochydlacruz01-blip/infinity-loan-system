@@ -1245,4 +1245,81 @@ class CashPaymentIntegrationTest {
         assertTrue(database.paymentAllocations().findForPayment(payment.operationId).isEmpty())
     }
 
+    @Test
+    fun cashLedgerRejectsOutOfOrderMovementAndPrematureClosingWithoutMutation() = runBlocking {
+        val sessionId = "CASH-CHRONOLOGY-001"
+        database.openCashSession(
+            CashSessionEntity(
+                sessionId = sessionId,
+                staffId = "CASHIER-TEST",
+                currency = "DOP",
+                openingMinor = 5000L,
+                openedAt = 1000L
+            )
+        )
+
+        var preOpeningRejected = false
+        try {
+            database.postCashMovement(
+                CashMovementEntity(
+                    operationId = "CASH-CHRONOLOGY-PREOPEN",
+                    sessionId = sessionId,
+                    type = "CASH_IN",
+                    amountMinor = 100L,
+                    reason = "Fecha anterior a la apertura",
+                    createdAt = 999L
+                )
+            )
+        } catch (_: IllegalArgumentException) {
+            preOpeningRejected = true
+        }
+        assertTrue(preOpeningRejected)
+        assertTrue(database.cashSessions().findMovements(sessionId).isEmpty())
+
+        database.postCashMovement(
+            CashMovementEntity(
+                operationId = "CASH-CHRONOLOGY-FIRST",
+                sessionId = sessionId,
+                type = "CASH_IN",
+                amountMinor = 500L,
+                reason = "Primer movimiento",
+                createdAt = 1002L
+            )
+        )
+
+        var outOfOrderRejected = false
+        try {
+            database.postCashMovement(
+                CashMovementEntity(
+                    operationId = "CASH-CHRONOLOGY-OLDER",
+                    sessionId = sessionId,
+                    type = "CASH_OUT",
+                    amountMinor = 100L,
+                    reason = "No debe insertarse fuera de orden",
+                    createdAt = 1001L
+                )
+            )
+        } catch (_: IllegalStateException) {
+            outOfOrderRejected = true
+        }
+        assertTrue(outOfOrderRejected)
+        assertEquals(
+            listOf("CASH-CHRONOLOGY-FIRST"),
+            database.cashSessions().findMovements(sessionId).map { it.operationId }
+        )
+
+        var prematureCloseRejected = false
+        try {
+            database.closeCashSession(sessionId, countedMinor = 5500L, closedAt = 1001L)
+        } catch (_: IllegalArgumentException) {
+            prematureCloseRejected = true
+        }
+        assertTrue(prematureCloseRejected)
+        assertNull(database.cashSessions().findSession(sessionId)?.closedAt)
+
+        database.closeCashSession(sessionId, countedMinor = 5500L, closedAt = 1003L)
+        assertEquals(1003L, database.cashSessions().findSession(sessionId)?.closedAt)
+        assertEquals(5500L, database.cashSessions().findSession(sessionId)?.countedClosingMinor)
+    }
+
 }

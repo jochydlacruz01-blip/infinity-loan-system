@@ -1312,7 +1312,7 @@ class CashPaymentIntegrationTest {
         var prematureCloseRejected = false
         try {
             database.closeCashSession(sessionId, countedMinor = 5500L, closedAt = 1001L)
-        } catch (_: IllegalArgumentException) {
+        } catch (_: IllegalStateException) {
             prematureCloseRejected = true
         }
         assertTrue(prematureCloseRejected)

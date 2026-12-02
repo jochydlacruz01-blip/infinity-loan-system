@@ -83,6 +83,10 @@ interface CashSessionDao {
     @Query("SELECT payments.operationId AS operationId, payments.amountMinor AS amountMinor, loans.currency AS currency FROM payments INNER JOIN loans ON payments.loanId = loans.id ORDER BY payments.createdAt, payments.operationId")
     suspend fun findAllPaymentsForCashAudit(): List<PersistedPaymentForReconciliation>
 
+    /** Payment operations funded entirely from customer credit are not cash receipts. */
+    @Query("SELECT substr(operationId, 16) FROM customer_credit_movements WHERE operationId LIKE 'PAYMENT-CREDIT-%' AND amountMinor < 0")
+    suspend fun findCreditFundedPaymentIdsForCashAudit(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSession(session: CashSessionEntity)
 

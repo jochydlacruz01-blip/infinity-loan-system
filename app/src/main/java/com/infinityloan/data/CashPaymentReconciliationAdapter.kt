@@ -17,7 +17,12 @@ data class PersistedCashReconciliationReport(
 suspend fun InfinityDatabase.reconcilePersistedCashPayments(): PersistedCashReconciliationReport {
     val persistedPayments = cashSessions().findAllPaymentsForCashAudit()
     val reversedIds = paymentReversals().findAllReversedPaymentIds().toSet()
-    val eligiblePayments = persistedPayments.filter { it.operationId !in reversedIds }
+    val creditFundedIds = cashSessions().findCreditFundedPaymentIdsForCashAudit().toSet()
+    // Credit-funded ledger payments do not move physical cash and must not be
+    // reported as missing cash receipts. Reversed payments are also excluded.
+    val eligiblePayments = persistedPayments.filter {
+        it.operationId !in reversedIds && it.operationId !in creditFundedIds
+    }
     val receiptRows = cashSessions().findAllMovementsForAudit().filter { row ->
         row.type == "CASH_IN" && row.operationId.startsWith("CASH-PAY-")
     }.filter { row ->

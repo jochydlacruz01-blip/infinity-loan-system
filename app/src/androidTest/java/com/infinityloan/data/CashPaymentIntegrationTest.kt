@@ -183,6 +183,37 @@ class CashPaymentIntegrationTest {
     }
 
     @Test
+    fun creditFundedPaymentIsNotReportedAsMissingCashReceipt() = runBlocking {
+        val loan = createDueLoan()
+        database.customerCredits().insert(
+            CustomerCreditMovementEntity(
+                operationId = "CREDIT-FUNDING-001",
+                clientId = loan.clientId,
+                loanId = loan.id,
+                currency = loan.currency,
+                amountMinor = 2500L,
+                reference = "Crédito previo de prueba",
+                createdAt = 1L
+            )
+        )
+        val payment = PaymentEntity(
+            operationId = "CREDIT-FUNDED-PAYMENT-001",
+            loanId = loan.id,
+            amountMinor = 2500L,
+            reference = "Pago cubierto con crédito",
+            createdAt = 2L
+        )
+
+        assertEquals(CreditPaymentResult.POSTED, database.postPaymentWithCustomerCredit(payment))
+        val report = database.reconcilePersistedCashPayments()
+        assertEquals(0, report.checkedPayments)
+        assertTrue(report.findings.isEmpty())
+        assertTrue(database.cashSessions().findAllMovementsForAudit().none {
+            it.operationId == "CASH-PAY-" + payment.operationId
+        })
+    }
+
+    @Test
     fun cashPaymentRejectsClosedOrWrongCurrencySessionWithoutPosting() = runBlocking {
         val loan = createDueLoan()
         database.openCashSession(

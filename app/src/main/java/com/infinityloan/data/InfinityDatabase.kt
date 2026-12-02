@@ -1496,6 +1496,10 @@ abstract class InfinityDatabase : RoomDatabase() {
         val session = cashSessions().findSession(sessionId) ?: return@withTransaction PaymentPostResult.INVALID_SCHEDULE
         if (session.closedAt != null || session.currency != loan.currency || session.staffId != actorStaffId) return@withTransaction PaymentPostResult.INVALID_SCHEDULE
         if (cashSessions().findOpenSession(session.staffId, session.currency)?.sessionId != sessionId) return@withTransaction PaymentPostResult.INVALID_SCHEDULE
+        val priorMovements = cashSessions().findMovements(sessionId)
+        if (payment.createdAt < session.openedAt || priorMovements.any { it.createdAt > payment.createdAt }) {
+            return@withTransaction PaymentPostResult.INVALID_SCHEDULE
+        }
         val result = payments().postPayment(payment)
         if (result != PaymentPostResult.POSTED) return@withTransaction result
         val cashOperationId = "CASH-PAY-" + payment.operationId
@@ -1515,6 +1519,7 @@ abstract class InfinityDatabase : RoomDatabase() {
         require(session.sessionId.isNotBlank() && session.staffId.isNotBlank())
         require(session.currency in setOf("DOP", "USD", "EUR"))
         require(session.openingMinor >= 0L)
+        require(session.openedAt >= 0L)
         require(session.closedAt == null && session.countedClosingMinor == null)
         check(cashSessions().findOpenSession(session.staffId, session.currency) == null) {
             "Ya existe una caja abierta para este empleado y moneda."
@@ -1534,7 +1539,14 @@ abstract class InfinityDatabase : RoomDatabase() {
         check(cashSessions().findMovementByOperation(movement.operationId) == null) {
             "La operación ya fue registrada."
         }
-        val existing = cashSessions().findMovements(sessionRow.sessionId).map { row ->
+        val persistedMovements = cashSessions().findMovements(sessionRow.sessionId)
+        require(movement.createdAt >= sessionRow.openedAt) {
+            "El movimiento no puede tener una fecha anterior a la apertura de caja."
+        }
+        check(persistedMovements.none { it.createdAt > movement.createdAt }) {
+            "El movimiento no puede quedar fechado antes de un movimiento ya registrado."
+        }
+        val existing = persistedMovements.map { row ->
             com.infinityloan.cash.CashMovement(
                 operationId = row.operationId,
                 type = com.infinityloan.cash.CashMovementType.valueOf(row.type),
@@ -1567,7 +1579,14 @@ abstract class InfinityDatabase : RoomDatabase() {
         require(countedMinor >= 0L)
         val row = cashSessions().findSession(sessionId) ?: error("La sesión de caja no existe.")
         check(row.closedAt == null) { "La sesión ya está cerrada." }
-        val existing = cashSessions().findMovements(sessionId).map { movement ->
+        require(closedAt >= row.openedAt) {
+            "La fecha de cierre no puede ser anterior a la apertura de caja."
+        }
+        val persistedMovements = cashSessions().findMovements(sessionId)
+        check(persistedMovements.none { it.createdAt > closedAt }) {
+            "La fecha de cierre no puede ser anterior a un movimiento registrado."
+        }
+        val existing = persistedMovements.map { movement ->
             com.infinityloan.cash.CashMovement(
                 operationId = movement.operationId,
                 type = com.infinityloan.cash.CashMovementType.valueOf(movement.type),

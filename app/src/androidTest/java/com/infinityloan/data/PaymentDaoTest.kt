@@ -1472,7 +1472,8 @@ class PaymentDaoTest {
             operationId = "CASH-LOAN-PAYMENT-OP-001",
             loanId = loan.id,
             amountMinor = 2500L,
-            reference = "Recibo integrado caja"
+            reference = "Recibo integrado caja",
+            createdAt = session.openedAt + 1_000L
         )
         assertEquals(
             PaymentPostResult.POSTED,

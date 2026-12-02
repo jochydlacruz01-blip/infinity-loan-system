@@ -21,6 +21,7 @@ import com.infinityloan.finance.PromiseEvidenceInput
 import com.infinityloan.security.StaffAuthenticationService
 import com.infinityloan.security.StaffSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -30,6 +31,51 @@ import java.time.LocalDate
 private val PromiseGold = Color(0xFFD6AD55)
 private val PromisePanel = Color(0xFF142746)
 private val PromiseMuted = Color(0xFF9EADC4)
+
+private data class EligiblePromisePayments(
+    val payments: List<PromiseEligiblePayment>,
+    val hasInvalidBalances: Boolean
+)
+
+private fun calculateEligiblePromisePayments(
+    payments: List<PaymentEntity>,
+    allLinks: List<PromisePaymentLinkEntity>,
+    loanId: String,
+    promiseCreatedAt: Long
+): EligiblePromisePayments {
+    val linksByPayment = allLinks.groupBy { it.operationId }
+    var invalid = false
+    val eligible = payments.asSequence()
+        .filter { it.loanId == loanId && it.createdAt >= promiseCreatedAt && it.amountMinor > 0L }
+        .mapNotNull { payment ->
+            val links = linksByPayment[payment.operationId].orEmpty()
+            if (links.any { it.amountMinor <= 0L }) {
+                invalid = true
+                return@mapNotNull null
+            }
+            val linked = try {
+                links.fold(0L) { total, link -> Math.addExact(total, link.amountMinor) }
+            } catch (_: ArithmeticException) {
+                invalid = true
+                return@mapNotNull null
+            }
+            val remaining = try {
+                Math.subtractExact(payment.amountMinor, linked)
+            } catch (_: ArithmeticException) {
+                invalid = true
+                return@mapNotNull null
+            }
+            if (remaining < 0L) {
+                invalid = true
+                null
+            } else if (remaining == 0L) {
+                null
+            } else {
+                PromiseEligiblePayment(payment.operationId, payment.amountMinor, remaining, payment.createdAt)
+            }
+        }.toList()
+    return EligiblePromisePayments(eligible, invalid)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -166,16 +212,22 @@ internal fun PromiseToPayScreen(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(names[p.clientId] ?: "Cliente", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text("${p.currency} ${BigDecimal.valueOf(p.promisedAmountMinor, 2).setScale(2, RoundingMode.HALF_UP)}", color = PromiseGold, fontWeight = FontWeight.Bold)
-                    val linkedMinor = paymentLinks.filter { it.promiseId == p.promiseId }
-                        .fold(0L) { total, link -> Math.addExact(total, link.amountMinor) }
-                    val evidence = remember(p, linkedMinor) {
-                        PromisePaymentEvidenceCalculator.evaluate(
-                            PromiseEvidenceInput(p.promiseId, p.promisedAmountMinor, LocalDate.parse(p.promisedDate), p.status, linkedMinor),
-                            LocalDate.now()
-                        )
+                    val linkedMinor = runCatching {
+                        paymentLinks.filter { it.promiseId == p.promiseId }
+                            .fold(0L) { total, link -> Math.addExact(total, link.amountMinor) }
+                    }.getOrNull()
+                    if (linkedMinor == null) {
+                        Text("Conciliación bloqueada: los importes vinculados contienen datos inválidos.", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                    } else {
+                        val evidence = remember(p, linkedMinor) {
+                            PromisePaymentEvidenceCalculator.evaluate(
+                                PromiseEvidenceInput(p.promiseId, p.promisedAmountMinor, LocalDate.parse(p.promisedDate), p.status, linkedMinor),
+                                LocalDate.now()
+                            )
+                        }
+                        Text("Fecha: ${p.promisedDate} · ${evidence.state.name}", color = PromiseMuted, fontSize = 12.sp)
+                        Text("Pago conciliado: ${p.currency} ${BigDecimal.valueOf(linkedMinor, 2).setScale(2, RoundingMode.HALF_UP)} · Pendiente: ${p.currency} ${BigDecimal.valueOf(evidence.remainingMinor, 2).setScale(2, RoundingMode.HALF_UP)}", color = PromiseGold, fontSize = 12.sp)
                     }
-                    Text("Fecha: ${p.promisedDate} · ${evidence.state.name}", color = PromiseMuted, fontSize = 12.sp)
-                    Text("Pago conciliado: ${p.currency} ${BigDecimal.valueOf(linkedMinor, 2).setScale(2, RoundingMode.HALF_UP)} · Pendiente: ${p.currency} ${BigDecimal.valueOf(evidence.remainingMinor, 2).setScale(2, RoundingMode.HALF_UP)}", color = PromiseGold, fontSize = 12.sp)
                     if (p.note.isNotBlank()) Text(p.note, color = PromiseMuted, fontSize = 12.sp)
                     if (p.status == "OPEN" && canResolve) {
                         Row {
@@ -243,20 +295,39 @@ internal fun PromiseToPayScreen(
         var amount by remember(p.promiseId) { mutableStateOf("") }
         var paymentMenuExpanded by remember(p.promiseId) { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
-        val eligiblePaymentsFlow = remember(p.promiseId) {
-            db.payments().observeEligibleForPromise(p.loanId, p.createdAt)
+        val eligiblePaymentsFlow = remember(p.promiseId, p.loanId, p.createdAt) {
+            combine(
+                db.payments().observeEligibleForPromise(p.loanId, p.createdAt),
+                db.promisePaymentLinks().observeAll()
+            ) { payments, allLinks ->
+                calculateEligiblePromisePayments(payments, allLinks, p.loanId, p.createdAt)
+            }
         }
-        val eligiblePayments by eligiblePaymentsFlow.collectAsState(initial = emptyList())
-        val linkedMinor = paymentLinks.filter { it.promiseId == p.promiseId }
-            .fold(0L) { total, link -> Math.addExact(total, link.amountMinor) }
-        val remainingMinor = (p.promisedAmountMinor - linkedMinor).coerceAtLeast(0L)
+        val eligibleResult by eligiblePaymentsFlow.collectAsState(
+            initial = EligiblePromisePayments(emptyList(), false)
+        )
+        val eligiblePayments = eligibleResult.payments
+        val linkedMinor = runCatching {
+            paymentLinks.filter { it.promiseId == p.promiseId }
+                .fold(0L) { total, link -> Math.addExact(total, link.amountMinor) }
+        }.getOrNull()
+        val remainingMinor = linkedMinor?.let {
+            runCatching { Math.subtractExact(p.promisedAmountMinor, it).coerceAtLeast(0L) }.getOrNull()
+        }
         val parsed = amount.toBigDecimalOrNull()
         AlertDialog(
             onDismissRequest = { if (!busy) linking = null },
             title = { Text("Conciliar pago real") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pendiente: ${p.currency} ${BigDecimal.valueOf(remainingMinor, 2).setScale(2, RoundingMode.HALF_UP)}")
+                    if (remainingMinor == null) {
+                        Text("Conciliación bloqueada: los importes vinculados contienen datos inválidos.", color = Color(0xFFFF8A80))
+                    } else {
+                        Text("Pendiente: ${p.currency} ${BigDecimal.valueOf(remainingMinor, 2).setScale(2, RoundingMode.HALF_UP)}")
+                    }
+                    if (eligibleResult.hasInvalidBalances) {
+                        Text("Hay pagos con saldos inválidos; no se ofrecerán para conciliación.", color = Color(0xFFFF8A80), fontSize = 11.sp)
+                    }
                     ExposedDropdownMenuBox(
                         expanded = paymentMenuExpanded,
                         onExpandedChange = { paymentMenuExpanded = !paymentMenuExpanded }
@@ -290,7 +361,7 @@ internal fun PromiseToPayScreen(
                             }
                         }
                     }
-                    if (eligiblePayments.isEmpty()) {
+                    if (eligiblePayments.isEmpty() && !eligibleResult.hasInvalidBalances) {
                         Text("No hay pagos elegibles sin reverso y con saldo disponible para este préstamo.", color = PromiseMuted, fontSize = 11.sp)
                     }
                     OutlinedTextField(amount, { amount = it }, label = { Text("Importe a conciliar (${p.currency})") }, singleLine = true)
@@ -299,7 +370,7 @@ internal fun PromiseToPayScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && operationId.isNotBlank() && parsed != null && parsed > BigDecimal.ZERO &&
+                    enabled = !busy && remainingMinor != null && operationId.isNotBlank() && parsed != null && parsed > BigDecimal.ZERO &&
                         runCatching { parsed.setScale(2, RoundingMode.UNNECESSARY).movePointRight(2).longValueExact() <= remainingMinor }.getOrDefault(false),
                     onClick = {
                         busy = true

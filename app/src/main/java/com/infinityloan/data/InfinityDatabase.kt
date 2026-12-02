@@ -805,30 +805,20 @@ interface PaymentDao {
     @Query("SELECT * FROM payments WHERE operationId = :operationId LIMIT 1")
     suspend fun findByOperationId(operationId: String): PaymentEntity?
 
+    // Return raw ledger payments only. Remaining balances are calculated in Kotlin
+    // with checked arithmetic using every promise link, including other collectors'.
     @Query("""
-        SELECT payments.operationId AS operationId,
-               payments.amountMinor AS amountMinor,
-               payments.amountMinor - COALESCE((
-                   SELECT SUM(promise_payment_links.amountMinor)
-                   FROM promise_payment_links
-                   WHERE promise_payment_links.operationId = payments.operationId
-               ), 0) AS remainingMinor,
-               payments.createdAt AS createdAt
-        FROM payments
-        WHERE payments.loanId = :loanId
-          AND payments.createdAt >= :createdAt
+        SELECT * FROM payments
+        WHERE loanId = :loanId
+          AND createdAt >= :createdAt
+          AND amountMinor > 0
           AND NOT EXISTS (
               SELECT 1 FROM payment_reversals
               WHERE payment_reversals.originalOperationId = payments.operationId
           )
-          AND payments.amountMinor > COALESCE((
-              SELECT SUM(promise_payment_links.amountMinor)
-              FROM promise_payment_links
-              WHERE promise_payment_links.operationId = payments.operationId
-          ), 0)
-        ORDER BY payments.createdAt DESC, payments.operationId
+        ORDER BY createdAt DESC, operationId
     """)
-    fun observeEligibleForPromise(loanId: String, createdAt: Long): Flow<List<PromiseEligiblePayment>>
+    fun observeEligibleForPromise(loanId: String, createdAt: Long): Flow<List<PaymentEntity>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(payment: PaymentEntity): Long

@@ -16,7 +16,7 @@ class MonthlyPaymentReportRepository(
     private val payments: PaymentDao,
     private val loans: LoanDao,
     private val reversals: PaymentReversalDao,
-    private val zone: ZoneId = ZoneId.of("UTC")
+    private val zone: ZoneId = ZoneId.systemDefault()
 ) {
     fun observe(): Flow<List<MonthlyPaymentTotal>> =
         combine(

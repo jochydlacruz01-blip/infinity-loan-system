@@ -25,7 +25,7 @@ object MonthlyPaymentReport {
         payments: List<PaymentEntity>,
         loanCurrencies: Map<String, String>,
         reversedOperationIds: Set<String>,
-        zone: ZoneId = ZoneId.of("UTC")
+        zone: ZoneId = ZoneId.systemDefault()
     ): List<MonthlyPaymentTotal> {
         val effective = PaymentReporting.effectivePayments(payments, reversedOperationIds)
         val entries = effective.map { payment ->
@@ -38,7 +38,7 @@ object MonthlyPaymentReport {
     }
     private val supportedCurrencies = setOf("DOP", "USD", "EUR")
 
-    fun aggregate(entries: List<PaymentReportEntry>, zone: ZoneId = ZoneId.of("UTC")): List<MonthlyPaymentTotal> {
+    fun aggregate(entries: List<PaymentReportEntry>, zone: ZoneId = ZoneId.systemDefault()): List<MonthlyPaymentTotal> {
         require(entries.map { it.operationId }.distinct().size == entries.size) { "Operaciones duplicadas" }
         entries.forEach {
             require(it.operationId.isNotBlank()) { "Identificador obligatorio" }

@@ -8,6 +8,22 @@ import java.time.YearMonth
 import java.util.TimeZone
 
 class MonthlyPaymentReportTest {
+    @Test fun defaultMonthlyGroupingUsesDeviceLocalTimeAtMonthBoundary() {
+        val previous = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Santo_Domingo"))
+            // 02:00 UTC on Dec 1 is still 22:00 on Nov 30 in the Dominican Republic.
+            val payment = PaymentEntity("local-boundary", "loan-dop", 12500L, "R-LOCAL", 1_796_090_400_000L)
+            val report = MonthlyPaymentReport.fromPayments(
+                listOf(payment), mapOf("loan-dop" to "DOP"), emptySet()
+            )
+            assertEquals(YearMonth.of(2026, 11), report.single().month)
+            assertEquals(12500L, report.single().totalMinor)
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+    }
+
     @Test fun buildsTotalsFromStoredPaymentsAndExcludesReversals() {
         val payments = listOf(
             PaymentEntity("p1", "loan-dop", 100L, "R-1", 1_735_689_600_000L),

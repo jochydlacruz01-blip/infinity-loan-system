@@ -1322,4 +1322,76 @@ class CashPaymentIntegrationTest {
         assertEquals(5500L, database.cashSessions().findSession(sessionId)?.countedClosingMinor)
     }
 
+    @Test
+    fun cashVarianceReviewRejectsPreCloseTimestampAndPersistsImmutableSnapshot() = runBlocking {
+        val sessionId = "CASH-REVIEW-CHRONOLOGY-001"
+        database.openCashSession(
+            CashSessionEntity(
+                sessionId = sessionId,
+                staffId = "CASHIER-TEST",
+                currency = "DOP",
+                openingMinor = 5000L,
+                openedAt = 1000L
+            )
+        )
+        database.postCashMovement(
+            CashMovementEntity(
+                operationId = "CASH-REVIEW-MOVEMENT-001",
+                sessionId = sessionId,
+                type = "CASH_IN",
+                amountMinor = 500L,
+                reason = "Entrada de prueba",
+                createdAt = 1500L
+            )
+        )
+        database.closeCashSession(sessionId, countedMinor = 5400L, closedAt = 2000L)
+
+        val reviewer = StaffSession(
+            staffId = "ADMIN-001",
+            username = "admin0",
+            displayName = "Administrador de prueba",
+            profile = com.infinityloan.security.AccessProfile(
+                com.infinityloan.security.StaffRole.ADMINISTRATOR
+            )
+        )
+        val authentication = com.infinityloan.security.StaffAuthenticationService(
+            database.staffAccounts()
+        )
+        val earlyReviewService = CashVarianceReviewService(
+            database,
+            authentication,
+            clock = { 1999L }
+        )
+        var earlyReviewRejected = false
+        try {
+            earlyReviewService.review(
+                reviewer,
+                sessionId,
+                CashVarianceDecision.REQUIRES_INVESTIGATION,
+                "La revisión no debe preceder al cierre."
+            )
+        } catch (_: IllegalArgumentException) {
+            earlyReviewRejected = true
+        }
+        assertTrue(earlyReviewRejected)
+        assertTrue(database.cashVarianceReviews().findForSession(sessionId).isEmpty())
+
+        val reviewService = CashVarianceReviewService(
+            database,
+            authentication,
+            clock = { 2001L }
+        )
+        val review = reviewService.review(
+            reviewer,
+            sessionId,
+            CashVarianceDecision.REQUIRES_INVESTIGATION,
+            "Diferencia de 100 centavos pendiente de investigación."
+        )
+        assertEquals(-100L, review.varianceMinor)
+        assertEquals(5500L, review.expectedCashMinor)
+        assertEquals(5400L, review.countedCashMinor)
+        assertEquals(2001L, review.reviewedAt)
+        assertEquals(1, database.cashVarianceReviews().findForSession(sessionId).size)
+    }
+
 }

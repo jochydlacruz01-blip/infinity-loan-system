@@ -48,9 +48,17 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      # Source-only validation: intentionally do not assemble APK or AAB files.
-      - name: Run lint and unit tests
-        run: gradle lintDebug testDebugUnitTest
+      # Build a distributable debug APK after static and unit validation.
+      - name: Run lint, unit tests and assemble debug APK
+        run: gradle lintDebug testDebugUnitTest assembleDebug
+
+      - name: Publish debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinity-loan-system-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
       # Grant the hosted runner access to KVM before starting the x86_64 emulator.
       - name: Enable KVM access for Android emulator
@@ -59,7 +67,6 @@ jobs:
           sudo chmod 666 /dev/kvm
 
       # Runs real Room/database instrumentation tests on an Android emulator.
-      # Gradle creates test APKs only inside the runner; no APK/AAB artifacts are published.
       - name: Run Room instrumentation tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:

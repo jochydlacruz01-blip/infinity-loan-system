@@ -352,8 +352,9 @@ internal fun PromiseToPayScreen(
                                         Text("${payment.operationId.take(12)}… · Disponible ${BigDecimal.valueOf(payment.remainingMinor, 2).setScale(2, RoundingMode.HALF_UP)}")
                                     },
                                     onClick = {
+                                        val pendingMinor = remainingMinor ?: return@DropdownMenuItem
                                         operationId = payment.operationId
-                                        val suggestedMinor = minOf(payment.remainingMinor, remainingMinor)
+                                        val suggestedMinor = minOf(payment.remainingMinor, pendingMinor)
                                         amount = BigDecimal.valueOf(suggestedMinor, 2).stripTrailingZeros().toPlainString()
                                         paymentMenuExpanded = false
                                     }

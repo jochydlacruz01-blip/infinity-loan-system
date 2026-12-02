@@ -42,6 +42,14 @@ class ClientCollectionRiskBuilderTest {
         }
     }
 
+    @Test fun capsRiskScoreAtOneHundredForLargeWorkload() {
+        val rows = (1..8).map { installment("loan$it", "c1", 90) }
+        val promises = (1..4).map { promise("p$it", "c1", 10) }
+        val result = ClientCollectionRiskBuilder.build(rows, promises, today).single()
+        assertEquals(100, result.riskScore)
+        assertEquals(ClientCollectionRiskLevel.CRITICAL, result.riskLevel)
+    }
+
     @Test fun rejectsInvalidInput() {
         try {
             ClientCollectionRiskBuilder.build(listOf(installment("l","c",1,currency="XXX")),emptyList(),today)

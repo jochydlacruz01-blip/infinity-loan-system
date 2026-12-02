@@ -51,8 +51,8 @@ object ClientCollectionRiskBuilder {
             val clientMissed = missed[client].orEmpty()
             val oldest = clientRows.maxOfOrNull { ChronoUnit.DAYS.between(it.dueDate, asOf) } ?: 0L
             val loans = clientRows.map { it.loanId }.distinct().size
-            val score = (minOf(oldest, 60L).toInt() + minOf(clientRows.size * 5, 20) +
-                minOf(loans * 10, 20) + minOf(clientMissed.size * 15, 30)).coerceIn(0, 100)
+            val score = (minOf(oldest, 60L).toInt() + minOf(clientRows.size, 4) * 5 +
+                minOf(loans, 2) * 10 + minOf(clientMissed.size, 2) * 15).coerceIn(0, 100)
             val level = when {
                 score >= 70 -> ClientCollectionRiskLevel.CRITICAL
                 score >= 45 -> ClientCollectionRiskLevel.HIGH

@@ -146,11 +146,20 @@ interface PromisePaymentLinkDao {
         newAmountMinor: Long
     ): Int
 
-    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM promise_payment_links WHERE promiseId = :promiseId")
-    suspend fun sumForPromise(promiseId: String): Long
+    // Sum in Kotlin with checked arithmetic. SQLite SUM can overflow its signed
+    // 64-bit accumulator; silently accepting a wrapped/invalid total would corrupt
+    // the remaining amount shown and enforced during promise reconciliation.
+    @Query("SELECT amountMinor FROM promise_payment_links WHERE promiseId = :promiseId ORDER BY createdAt, operationId")
+    suspend fun amountsForPromise(promiseId: String): List<Long>
 
-    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM promise_payment_links WHERE operationId = :operationId")
-    suspend fun sumForPayment(operationId: String): Long
+    @Query("SELECT amountMinor FROM promise_payment_links WHERE operationId = :operationId ORDER BY createdAt, promiseId")
+    suspend fun amountsForPayment(operationId: String): List<Long>
+
+    suspend fun sumForPromise(promiseId: String): Long =
+        amountsForPromise(promiseId).fold(0L, Math::addExact)
+
+    suspend fun sumForPayment(operationId: String): Long =
+        amountsForPayment(operationId).fold(0L, Math::addExact)
     @Query("SELECT COUNT(*) FROM promise_payment_links WHERE operationId = :operationId")
     suspend fun countForPayment(operationId: String): Int
 

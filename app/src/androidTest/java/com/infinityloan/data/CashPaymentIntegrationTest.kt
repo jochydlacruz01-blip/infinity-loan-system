@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import com.infinityloan.security.StaffSession
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

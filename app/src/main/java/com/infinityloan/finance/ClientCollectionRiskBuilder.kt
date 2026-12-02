@@ -61,7 +61,9 @@ object ClientCollectionRiskBuilder {
             }
             ClientCollectionRiskItem(
                 client, level, score, clientRows.size, loans, clientMissed.size, oldest,
-                clientRows.groupBy { it.currency }.mapValues { (_, values) -> values.sumOf { it.unpaidMinor } }.toSortedMap()
+                clientRows.groupBy { it.currency }.mapValues { (_, values) ->
+                    values.fold(0L) { total, row -> Math.addExact(total, row.unpaidMinor) }
+                }.toSortedMap()
             )
         }.sortedWith(compareByDescending<ClientCollectionRiskItem> { it.riskScore }.thenBy { it.clientId })
     }

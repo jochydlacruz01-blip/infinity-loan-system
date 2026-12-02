@@ -32,6 +32,16 @@ class ClientCollectionRiskBuilderTest {
         assertTrue(result.isEmpty())
     }
 
+    @Test fun rejectsCurrencyTotalOverflowInsteadOfWrappingNegative() {
+        val rows = listOf(
+            installment("l1", "c1", 2, Long.MAX_VALUE),
+            installment("l2", "c1", 1, 1)
+        )
+        assertThrows(ArithmeticException::class.java) {
+            ClientCollectionRiskBuilder.build(rows, emptyList(), today)
+        }
+    }
+
     @Test fun rejectsInvalidInput() {
         try {
             ClientCollectionRiskBuilder.build(listOf(installment("l","c",1,currency="XXX")),emptyList(),today)

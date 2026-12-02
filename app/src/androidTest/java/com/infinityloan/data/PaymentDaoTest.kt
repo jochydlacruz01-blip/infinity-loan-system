@@ -1684,4 +1684,67 @@ class PaymentDaoTest {
         assertEquals(null, database.customerCredits().findMovement("PAYMENT-CREDIT-" + payment.operationId))
     }
 
+
+    @Test
+    fun promisePaymentTotalsRejectSignedLongOverflow() = runBlocking {
+        val client = ClientEntity(
+            fullName = "Cliente promesas overflow",
+            documentNumber = "TEST-PROMISE-OVERFLOW-001",
+            phone = "0000000000",
+            address = "Prueba"
+        )
+        database.clients().insert(client)
+        val loan = LoanEntity(
+            clientId = client.id, principalMinor = 10000L, balanceMinor = 10000L,
+            currency = "DOP", periodicRate = "0", periods = 1, method = "FRENCH"
+        )
+        insertLoanWithDueInstallment(loan)
+        val collector = StaffAccountEntity(
+            id = "PROMISE-OVERFLOW-COLLECTOR", username = "promise-overflow-collector",
+            displayName = "Cobrador prueba", role = "COLLECTOR",
+            passwordAlgorithm = "PBKDF2_SHA256_V1", passwordIterations = 210000,
+            passwordSaltBase64 = "c2FsdA==", passwordHashBase64 = "aGFzaA=="
+        )
+        database.staffAccounts().insert(collector)
+        val promiseA = PromiseToPayEntity(
+            promiseId = "PROMISE-OVERFLOW-A", loanId = loan.id, clientId = client.id,
+            collectorId = collector.id, promisedAmountMinor = Long.MAX_VALUE,
+            currency = "DOP", promisedDate = LocalDate.now().toString()
+        )
+        val promiseB = promiseA.copy(promiseId = "PROMISE-OVERFLOW-B")
+        database.promisesToPay().insert(promiseA)
+        database.promisesToPay().insert(promiseB)
+        val paymentA = PaymentEntity(
+            operationId = "PROMISE-OVERFLOW-PAYMENT-A", loanId = loan.id,
+            amountMinor = Long.MAX_VALUE, reference = "Pago prueba A"
+        )
+        val paymentB = PaymentEntity(
+            operationId = "PROMISE-OVERFLOW-PAYMENT-B", loanId = loan.id,
+            amountMinor = Long.MAX_VALUE, reference = "Pago prueba B"
+        )
+        database.payments().insert(paymentA)
+        database.payments().insert(paymentB)
+
+        database.promisePaymentLinks().insert(
+            PromisePaymentLinkEntity(promiseA.promiseId, paymentA.operationId, Long.MAX_VALUE, collector.id)
+        )
+        database.promisePaymentLinks().insert(
+            PromisePaymentLinkEntity(promiseA.promiseId, paymentB.operationId, 1L, collector.id)
+        )
+        database.promisePaymentLinks().insert(
+            PromisePaymentLinkEntity(promiseB.promiseId, paymentA.operationId, 1L, collector.id)
+        )
+
+        val promiseOverflow = runCatching {
+            database.promisePaymentLinks().sumForPromise(promiseA.promiseId)
+        }.exceptionOrNull()
+        val paymentOverflow = runCatching {
+            database.promisePaymentLinks().sumForPayment(paymentA.operationId)
+        }.exceptionOrNull()
+
+        assertTrue(promiseOverflow is ArithmeticException)
+        assertTrue(paymentOverflow is ArithmeticException)
+    }
+
+
 }

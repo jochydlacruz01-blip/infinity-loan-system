@@ -825,6 +825,9 @@ private fun AuthenticatedInfinityApp(
                     }) { "La sesión caducó o no tienes permiso para registrar pagos." }
                     val minor = BigDecimal(amount).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
                     db.withTransaction {
+                        require(authenticationService.hasPermission(session, Permission.PAYMENT_REGISTER)) {
+                            "La sesión caducó o no tienes permiso para registrar pagos."
+                        }
                         val loan = db.loans().findById(loanId) ?: error("Préstamo no encontrado.")
                         val cashSession = db.cashSessions().findOpenSession(session.staffId, loan.currency)
                             ?: error("Abre primero una caja en ${loan.currency} para registrar este cobro.")
@@ -904,6 +907,9 @@ private fun CashManagementScreen(db: InfinityDatabase, session: StaffSession, ca
                         require(withContext(Dispatchers.IO) { authenticationService.hasPermission(session, Permission.CASH_SESSION_OPEN) }) { "La sesión caducó o no tienes permiso para abrir caja." }
                         val startMinor = minor(opening); require(startMinor >= 0L)
                         db.withTransaction {
+                            require(authenticationService.hasPermission(session, Permission.CASH_SESSION_OPEN)) {
+                                "La sesión caducó o no tienes permiso para abrir caja."
+                            }
                             val newSession = CashSessionEntity(UUID.randomUUID().toString(), session.staffId, currency, startMinor, System.currentTimeMillis())
                             db.openCashSession(newSession)
                             db.auditLogs().insert(AuditLogEntity(actorStaffId = session.staffId, actorUsername = session.username, action = "CASH_OPENED", targetType = "CASH_SESSION", targetId = newSession.sessionId, details = "currency=$currency;openingMinor=$startMinor"))
@@ -923,6 +929,9 @@ private fun CashManagementScreen(db: InfinityDatabase, session: StaffSession, ca
                             require(withContext(Dispatchers.IO) { authenticationService.hasPermission(session, Permission.CASH_MOVEMENT_MANAGE) }) { "La sesión caducó o no tienes permiso para registrar movimientos de caja." }
                             val value = minor(amount); require(value > 0)
                             db.withTransaction {
+                                require(authenticationService.hasPermission(session, Permission.CASH_MOVEMENT_MANAGE)) {
+                                    "La sesión caducó o no tienes permiso para registrar movimientos de caja."
+                                }
                                 val m = CashMovementEntity(UUID.randomUUID().toString(), own.sessionId, "CASH_IN", value, reason.trim(), System.currentTimeMillis())
                                 db.postCashMovement(m)
                                 db.auditLogs().insert(AuditLogEntity(actorStaffId = session.staffId, actorUsername = session.username, action = "CASH_IN_RECORDED", targetType = "CASH_MOVEMENT", targetId = m.operationId, details = "amountMinor=$value;currency=$currency"))
@@ -935,6 +944,9 @@ private fun CashManagementScreen(db: InfinityDatabase, session: StaffSession, ca
                             require(withContext(Dispatchers.IO) { authenticationService.hasPermission(session, Permission.CASH_MOVEMENT_MANAGE) }) { "La sesión caducó o no tienes permiso para registrar movimientos de caja." }
                             val value = minor(amount); require(value > 0)
                             db.withTransaction {
+                                require(authenticationService.hasPermission(session, Permission.CASH_MOVEMENT_MANAGE)) {
+                                    "La sesión caducó o no tienes permiso para registrar movimientos de caja."
+                                }
                                 val m = CashMovementEntity(UUID.randomUUID().toString(), own.sessionId, "CASH_OUT", value, reason.trim(), System.currentTimeMillis())
                                 db.postCashMovement(m)
                                 db.auditLogs().insert(AuditLogEntity(actorStaffId = session.staffId, actorUsername = session.username, action = "CASH_OUT_RECORDED", targetType = "CASH_MOVEMENT", targetId = m.operationId, details = "amountMinor=$value;currency=$currency"))
@@ -951,6 +963,9 @@ private fun CashManagementScreen(db: InfinityDatabase, session: StaffSession, ca
                         require(withContext(Dispatchers.IO) { authenticationService.hasPermission(session, Permission.CASH_SESSION_CLOSE) }) { "La sesión caducó o no tienes permiso para cerrar caja." }
                         val count = minor(counted); require(count >= 0L)
                         db.withTransaction {
+                            require(authenticationService.hasPermission(session, Permission.CASH_SESSION_CLOSE)) {
+                                "La sesión caducó o no tienes permiso para cerrar caja."
+                            }
                             db.closeCashSession(own.sessionId, count)
                             db.auditLogs().insert(AuditLogEntity(actorStaffId = session.staffId, actorUsername = session.username, action = "CASH_CLOSED", targetType = "CASH_SESSION", targetId = own.sessionId, details = "countedMinor=$count;expectedMinor=$expected;varianceMinor=${Math.subtractExact(count,expected)}"))
                         }

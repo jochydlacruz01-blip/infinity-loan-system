@@ -97,7 +97,7 @@ class DatabaseMigrationTest {
     }
 
     @Test
-    fun migrationFifteenToSixteenPreservesPaidFeeHistoryAndAddsContractBalances() {
+    fun migrationFifteenToSixteenPreservesAllHistoricalRowsAndPaidFeeCounters() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val callback = object : SupportSQLiteOpenHelper.Callback(15) {
             override fun onCreate(db: SupportSQLiteDatabase) {
@@ -114,13 +114,19 @@ class DatabaseMigrationTest {
                         PRIMARY KEY(loanId, number)
                     )
                 """.trimIndent())
-                db.execSQL("INSERT INTO loans(id) VALUES ('legacy-loan')")
+                db.execSQL("INSERT INTO loans(id) VALUES ('legacy-loan-1'), ('legacy-loan-2')")
                 db.execSQL("""
                     INSERT INTO loan_installments(
                         loanId, number, dueDate, principalMinor, interestMinor, totalMinor,
-                        remainingPrincipalMinor, status, paidLateFeeMinor, paidChargesMinor
-                    ) VALUES ('legacy-loan', 1, '2026-11-01', 9000, 1000, 10000, 9000,
-                              'PARTIAL', 125, 75)
+                        remainingPrincipalMinor, status, paidLateFeeMinor, paidChargesMinor,
+                        paidInterestMinor, paidPrincipalMinor
+                    ) VALUES
+                        ('legacy-loan-1', 1, '2026-11-01', 9000, 1000, 10000, 9000,
+                         'PARTIAL', 125, 75, 300, 700),
+                        ('legacy-loan-1', 2, '2026-12-01', 8000, 800, 8800, 8000,
+                         'PENDING', 0, 0, 0, 0),
+                        ('legacy-loan-2', 1, '2026-11-15', 5000, 500, 5500, 5000,
+                         'PARTIAL', 40, 15, 100, 200)
                 """.trimIndent())
             }
             override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -131,25 +137,73 @@ class DatabaseMigrationTest {
         try {
             val db = helper.writableDatabase
             MIGRATION_15_16.migrate(db)
+
+            // The migration must neither drop legacy rows nor overwrite paid counters.
             db.query("""
-                SELECT paidLateFeeMinor, paidChargesMinor, contractualLateFeeMinor,
-                       contractualChargesMinor, paidPrincipalMinor
-                FROM loan_installments WHERE loanId = 'legacy-loan' AND number = 1
+                SELECT COUNT(*), SUM(paidLateFeeMinor), SUM(paidChargesMinor),
+                       SUM(paidInterestMinor), SUM(paidPrincipalMinor)
+                FROM loan_installments
             """.trimIndent()).use { cursor ->
                 assertEquals(true, cursor.moveToFirst())
-                assertEquals(125L, cursor.getLong(0))
-                assertEquals(75L, cursor.getLong(1))
+                assertEquals(3L, cursor.getLong(0))
+                assertEquals(165L, cursor.getLong(1))
+                assertEquals(90L, cursor.getLong(2))
+                assertEquals(400L, cursor.getLong(3))
+                assertEquals(900L, cursor.getLong(4))
+            }
+
+            // Contractual balances are initialized only to known historical paid
+            // amounts; no unknown unpaid liability is fabricated for old loans.
+            db.query("""
+                SELECT loanId, number, paidLateFeeMinor, paidChargesMinor,
+                       contractualLateFeeMinor, contractualChargesMinor,
+                       principalMinor, remainingPrincipalMinor
+                FROM loan_installments ORDER BY loanId, number
+            """.trimIndent()).use { cursor ->
+                assertEquals(true, cursor.moveToFirst())
+                assertEquals("legacy-loan-1", cursor.getString(0))
+                assertEquals(1, cursor.getInt(1))
                 assertEquals(125L, cursor.getLong(2))
                 assertEquals(75L, cursor.getLong(3))
+                assertEquals(125L, cursor.getLong(4))
+                assertEquals(75L, cursor.getLong(5))
+                assertEquals(9000L, cursor.getLong(6))
+                assertEquals(9000L, cursor.getLong(7))
+
+                assertEquals(true, cursor.moveToNext())
+                assertEquals(2, cursor.getInt(1))
                 assertEquals(0L, cursor.getLong(4))
+                assertEquals(0L, cursor.getLong(5))
+
+                assertEquals(true, cursor.moveToNext())
+                assertEquals("legacy-loan-2", cursor.getString(0))
+                assertEquals(40L, cursor.getLong(4))
+                assertEquals(15L, cursor.getLong(5))
+                assertEquals(false, cursor.moveToNext())
             }
-            db.query("SELECT lateFeeEnabled, lateFeeGraceDays, lateFeeDailyRate, lateFeeFixedMinor, lateFeeMaximumMinor FROM loans WHERE id='legacy-loan'").use { cursor ->
+
+            db.query("""
+                SELECT lateFeeEnabled, lateFeeGraceDays, lateFeeDailyRate,
+                       lateFeeFixedMinor, lateFeeMaximumMinor
+                FROM loans ORDER BY id
+            """.trimIndent()).use { cursor ->
                 assertEquals(true, cursor.moveToFirst())
-                assertEquals(0L, cursor.getLong(0))
-                assertEquals(0L, cursor.getLong(1))
-                assertEquals("0", cursor.getString(2))
-                assertEquals(0L, cursor.getLong(3))
-                assertEquals(true, cursor.isNull(4))
+                repeat(2) {
+                    assertEquals(0L, cursor.getLong(0))
+                    assertEquals(0L, cursor.getLong(1))
+                    assertEquals("0", cursor.getString(2))
+                    assertEquals(0L, cursor.getLong(3))
+                    assertEquals(true, cursor.isNull(4))
+                    if (it == 0) assertEquals(true, cursor.moveToNext())
+                }
+                assertEquals(false, cursor.moveToNext())
+            }
+
+            db.query("PRAGMA table_info(loan_installments)").use { cursor ->
+                val columns = mutableSetOf<String>()
+                while (cursor.moveToNext()) columns += cursor.getString(1)
+                assertEquals(true, "contractualLateFeeMinor" in columns)
+                assertEquals(true, "contractualChargesMinor" in columns)
             }
         } finally {
             helper.close()

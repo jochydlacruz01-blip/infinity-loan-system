@@ -43,7 +43,25 @@ object ClientCollectionRiskBuilder {
             require(it.currency in currencies) { "Moneda no admitida: ${it.currency}" }
             require(it.unpaidMinor >= 0) { "Saldo pendiente inválido" }
         }
-        val missed = PromiseFollowUpQueue.build(promises, asOf).groupBy { it.clientId }
+        // A loan must have one stable owner and currency across all installment rows.
+        // Reject corrupt joins instead of attributing exposure to multiple clients.
+        val loanIdentity = rows.groupBy { it.loanId }
+        loanIdentity.values.forEach { loanRows ->
+            val owner = loanRows.first()
+            require(loanRows.all { it.clientId == owner.clientId && it.currency == owner.currency }) {
+                "Un préstamo no puede pertenecer a varios clientes o monedas"
+            }
+        }
+        val promisesList = promises.toList()
+        promisesList.forEach { promise ->
+            val matchingLoan = loanIdentity[promise.loanId]?.firstOrNull()
+            if (matchingLoan != null) {
+                require(promise.clientId == matchingLoan.clientId && promise.currency == matchingLoan.currency) {
+                    "La promesa no coincide con el cliente o la moneda del préstamo"
+                }
+            }
+        }
+        val missed = PromiseFollowUpQueue.build(promisesList, asOf).groupBy { it.clientId }
         val overdue = rows.filter { it.unpaidMinor > 0 && it.dueDate.isBefore(asOf) }
         val grouped = (overdue.map { it.clientId } + missed.keys).distinct().sorted()
         return grouped.map { client ->

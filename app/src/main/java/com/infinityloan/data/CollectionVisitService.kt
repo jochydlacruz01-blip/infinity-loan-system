@@ -52,6 +52,13 @@ class CollectionVisitService(
             "No tienes permiso para programar visitas."
         }
         return database.withTransaction {
+            // Re-check authorization inside the same database transaction as the write.
+            // This narrows the window in which an account deactivation or permission
+            // change could race a visit mutation after the initial UI-facing check.
+            require(authentication.isSessionValid(actor)) { "La sesión ha caducado." }
+            require(authentication.hasPermission(actor, Permission.COLLECTION_VISIT_MANAGE)) {
+                "No tienes permiso para programar visitas."
+            }
             val loan = database.loans().findById(loanId)
                 ?: throw IllegalArgumentException("El préstamo no existe.")
             require(loan.status == "ACTIVE") { "El préstamo no está activo." }
@@ -105,6 +112,11 @@ class CollectionVisitService(
             "No tienes permiso para actualizar visitas."
         }
         return database.withTransaction {
+            // Revalidate the persisted account and permission in the write transaction.
+            require(authentication.isSessionValid(actor)) { "La sesión ha caducado." }
+            require(authentication.hasPermission(actor, Permission.COLLECTION_VISIT_MANAGE)) {
+                "No tienes permiso para actualizar visitas."
+            }
             val existing = database.collectionVisits().findById(visitId)
                 ?: throw IllegalArgumentException("La visita no existe.")
             if (actor.profile.role == StaffRole.COLLECTOR) {

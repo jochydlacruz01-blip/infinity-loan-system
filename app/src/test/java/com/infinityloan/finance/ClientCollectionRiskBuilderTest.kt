@@ -50,6 +50,41 @@ class ClientCollectionRiskBuilderTest {
         assertEquals(ClientCollectionRiskLevel.CRITICAL, result.riskLevel)
     }
 
+    @Test fun rejectsInstallmentRowsThatAssignOneLoanToDifferentClientsOrCurrencies() {
+        val inconsistentOwner = listOf(
+            installment("same-loan", "client-a", 3, 100, "DOP"),
+            installment("same-loan", "client-b", 2, 100, "DOP")
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ClientCollectionRiskBuilder.build(inconsistentOwner, emptyList(), today)
+        }
+
+        val inconsistentCurrency = listOf(
+            installment("same-loan", "client-a", 3, 100, "DOP"),
+            installment("same-loan", "client-a", 2, 100, "USD")
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ClientCollectionRiskBuilder.build(inconsistentCurrency, emptyList(), today)
+        }
+    }
+
+    @Test fun rejectsMissedPromiseLinkedToDifferentClientOrCurrencyThanItsLoan() {
+        val rows = listOf(installment("loan-1", "client-a", 5, 100, "DOP"))
+        val wrongClient = PromiseToPayRecord(
+            "promise-1", "loan-1", "client-b", "collector", 100, "DOP", today.minusDays(2)
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ClientCollectionRiskBuilder.build(rows, listOf(wrongClient), today)
+        }
+
+        val wrongCurrency = PromiseToPayRecord(
+            "promise-2", "loan-1", "client-a", "collector", 100, "USD", today.minusDays(2)
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ClientCollectionRiskBuilder.build(rows, listOf(wrongCurrency), today)
+        }
+    }
+
     @Test fun rejectsInvalidInput() {
         try {
             ClientCollectionRiskBuilder.build(listOf(installment("l","c",1,currency="XXX")),emptyList(),today)
